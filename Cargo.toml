@@ -1,0 +1,26 @@
+[package]
+name = "line-reader-rs"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "line-reader"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", features = ["clock"] }
+ctrlc = { version = "3", features = ["termination"] }
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"
+serde_json = "1"
+shell-words = "1"
+tempfile = "3"
+thiserror = "2"
+walletkit-sqlite = "0.34.1"
+zeroize = "1"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"

@@ -1,0 +1,6 @@
+/target/
+*.sqlite
+*.sqlite-*
+*.edb
+*.edb-*
+.DS_Store
