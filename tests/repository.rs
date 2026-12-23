@@ -357,7 +357,7 @@ fn keyset_pagination_walks_null_timestamps_in_both_directions() {
         database
             .writer
             .execute(
-                "INSERT INTO _message VALUES (?1, 'cNull', 'uBob', NULL, ?2, 0, NULL)",
+                "INSERT INTO _message VALUES (?1, 'cNull', 'uBob', NULL, ?2, 0, NULL, NULL)",
                 walletkit_sqlite::params![id, text],
             )
             .expect("insert NULL-timestamp message");
@@ -560,4 +560,85 @@ fn names_come_from_profile_json_and_square_tables_in_every_command() {
         assert_eq!(chats["count"], 1);
         assert_eq!(chats["items"][0]["chatId"], chat_id);
     }
+}
+
+#[test]
+fn image_message_reports_availability_and_extracts_original_or_thumbnail() {
+    let database = TestDatabase::new();
+    let media_dir = tempfile::tempdir().expect("synthetic media dir");
+    let mut png = Vec::new();
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    png.extend_from_slice(&13u32.to_be_bytes());
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&128u32.to_be_bytes());
+    png.extend_from_slice(&64u32.to_be_bytes());
+    png.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+
+    let thumb_path = media_dir.path().join("thumb.png");
+    let raw_path = media_dir.path().join("raw.png");
+    std::fs::write(&thumb_path, &png).expect("write thumb");
+    std::fs::write(&raw_path, &png).expect("write raw");
+
+    let info = serde_json::json!({
+        "thumbPath": thumb_path.to_str().unwrap(),
+        "rawImgPath": raw_path.to_str().unwrap(),
+    })
+    .to_string();
+    database.insert_image_message("mImg1", "uAlice", "uAlice", database.now_ms - 10_000, &info);
+    database.insert_image_message(
+        "mImgMissing",
+        "uAlice",
+        "uAlice",
+        database.now_ms - 5_000,
+        "{}",
+    );
+
+    let repository = database.repository();
+    let read = repository
+        .get_messages("uAlice", 10, None, None, None, "older")
+        .expect("read chat with images");
+    let items = read["items"].as_array().expect("items");
+    let img1 = items
+        .iter()
+        .find(|item| item["messageId"] == "mImg1")
+        .expect("mImg1");
+    assert_eq!(img1["image"]["available"], true);
+    assert_eq!(img1["image"]["kind"], "original");
+
+    let missing = items
+        .iter()
+        .find(|item| item["messageId"] == "mImgMissing")
+        .expect("mImgMissing");
+    assert_eq!(missing["image"]["available"], false);
+    assert!(missing["image"]["kind"].is_null());
+
+    let out_file = media_dir.path().join("out.png");
+    let extracted = repository
+        .extract_image("mImg1", Some(&out_file), false)
+        .expect("extract original");
+    assert_eq!(extracted["ok"], true);
+    assert_eq!(extracted["kind"], "original");
+    assert_eq!(extracted["source"], "rawImgPath");
+    assert_eq!(extracted["format"], "png");
+    assert_eq!(extracted["width"], 128);
+    assert_eq!(extracted["height"], 64);
+    assert_eq!(extracted["temporary"], false);
+    assert_eq!(std::fs::read(&out_file).expect("read out"), png);
+
+    let thumb_out = media_dir.path().join("thumb_out.png");
+    let extracted_thumb = repository
+        .extract_image("mImg1", Some(&thumb_out), true)
+        .expect("extract thumb");
+    assert_eq!(extracted_thumb["kind"], "thumbnail");
+    assert_eq!(extracted_thumb["source"], "thumbPath");
+
+    let missing_err = repository
+        .extract_image("mImgMissing", None, false)
+        .expect_err("missing image must error");
+    assert!(missing_err.to_string().contains("No cached image file"));
+
+    let text_err = repository
+        .extract_image("m1", None, false)
+        .expect_err("text message must error");
+    assert!(text_err.to_string().contains("not an image"));
 }

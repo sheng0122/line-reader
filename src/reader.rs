@@ -15,11 +15,14 @@ use zeroize::Zeroizing;
 
 use crate::config::{Settings, read_key, validate_key};
 use crate::error::{ReaderError, Result, sqlite_error};
+use crate::image::{decrypt_image_file, image_status_json, parse_content_info, write_output_image};
 
 const REQUIRED_TABLES: &[&str] = &["_message", "_chat", "_contact"];
+const IMAGE_CONTENT_TYPE: i64 = 1;
 const MESSAGE_SQL: &str = "
 SELECT m._id, m._chatId, m._from, m._createdTime,
-       COALESCE(m._text, m._contentPreview, ''), m._contentType, m.rowid
+       COALESCE(m._text, m._contentPreview, ''), m._contentType, m.rowid,
+       COALESCE(m._contentInfo, '')
 FROM _message AS m
 ";
 // One (id, name) row per known LINE ID; IDs without a name are absent.
@@ -334,6 +337,7 @@ struct MessageRow {
     text: String,
     content_type: i64,
     rowid: i64,
+    content_info: String,
 }
 
 fn message_row(row: &Row<'_, '_>) -> MessageRow {
@@ -345,6 +349,7 @@ fn message_row(row: &Row<'_, '_>) -> MessageRow {
         text: row.column_text(4),
         content_type: row.column_i64(5),
         rowid: row.column_i64(6),
+        content_info: row.column_text(7),
     }
 }
 
@@ -395,7 +400,7 @@ impl DisplayNames {
 }
 
 fn message_json(row: &MessageRow, names: &DisplayNames, self_mid: Option<&str>) -> Value {
-    json!({
+    let mut obj = json!({
         "messageId": row.id,
         "chatId": row.chat_id,
         "chat": names.get(&row.chat_id),
@@ -406,7 +411,14 @@ fn message_json(row: &MessageRow, names: &DisplayNames, self_mid: Option<&str>) 
         "text": row.text,
         "contentType": row.content_type,
         "rowid": row.rowid,
-    })
+    });
+    if row.content_type == IMAGE_CONTENT_TYPE {
+        obj.as_object_mut().expect("message object").insert(
+            "image".to_owned(),
+            image_status_json(Some(&row.content_info)),
+        );
+    }
+    obj
 }
 
 fn make_cursor(direction: &str, row: &MessageRow) -> String {
@@ -872,6 +884,67 @@ impl LineRepository {
             "count": rows.len(),
             "truncated": truncated,
             "activeChats": active_chats.len(),
+        }))
+    }
+
+    pub fn extract_image(
+        &self,
+        message_id: &str,
+        out: Option<&Path>,
+        prefer_thumbnail: bool,
+    ) -> Result<Value> {
+        if message_id.is_empty() {
+            return Err(ReaderError::message("messageId must not be empty"));
+        }
+        let snapshot = self.connection(Check::None)?;
+        let connection = snapshot.connection();
+        let sql = format!("{MESSAGE_SQL} WHERE m._id = ? ORDER BY m.rowid DESC LIMIT 1");
+        let row = query_rows(
+            connection,
+            &sql,
+            &[DbValue::Text(message_id.to_owned())],
+            message_row,
+        )?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ReaderError::message("Message not found"))?;
+
+        if row.content_type != IMAGE_CONTENT_TYPE {
+            return Err(ReaderError::message(format!(
+                "Message is not an image (contentType={})",
+                row.content_type
+            )));
+        }
+
+        let parsed = parse_content_info(Some(&row.content_info), prefer_thumbnail);
+        let candidate = parsed.candidate.ok_or_else(|| {
+            ReaderError::actionable(
+                "No cached image file found on this Mac for this message",
+                "Open the image once in LINE Desktop so it caches locally, then retry",
+            )
+        })?;
+
+        let decrypted = decrypt_image_file(
+            &candidate.path,
+            &self.key,
+            parsed.key_material.as_deref().map(String::as_str),
+        )?;
+        let (output_path, is_temp) =
+            write_output_image(&row.id, decrypted.metadata.extension, &decrypted.bytes, out)?;
+
+        Ok(json!({
+            "ok": true,
+            "messageId": row.id,
+            "chatId": row.chat_id,
+            "kind": candidate.kind.as_str(),
+            "source": candidate.source,
+            "format": decrypted.metadata.format,
+            "width": decrypted.metadata.width,
+            "height": decrypted.metadata.height,
+            "bytes": decrypted.bytes.len(),
+            "encrypted": decrypted.encrypted,
+            "path": output_path,
+            "temporary": is_temp,
         }))
     }
 }

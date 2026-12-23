@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write};
+use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum, error::ErrorKind};
 use zeroize::Zeroizing;
@@ -80,6 +81,18 @@ enum Command {
         minutes: usize,
         #[arg(long, default_value_t = 200, help = "Maximum messages, 1–500")]
         limit: usize,
+    },
+    #[command(about = "Decrypt one cached image message to a local file")]
+    Image {
+        #[arg(help = "messageId of an image message (contentType = 1)")]
+        message_id: String,
+        #[arg(
+            long,
+            help = "Destination file or directory; defaults to a private temp file"
+        )]
+        out: Option<PathBuf>,
+        #[arg(long, help = "Prefer the thumbnail even if an original is cached")]
+        thumb: bool,
     },
     #[command(about = "Reuse one snapshot for interactive or stdin batch queries")]
     Shell,
@@ -256,6 +269,11 @@ fn execute(command: Command, repository: &LineRepository, compact: bool) -> Resu
             order.as_str(),
         )?,
         Command::Recent { minutes, limit } => repository.recent_activity(minutes, limit)?,
+        Command::Image {
+            message_id,
+            out,
+            thumb,
+        } => repository.extract_image(&message_id, out.as_deref(), thumb)?,
         Command::Shell => return Err(ReaderError::message("Already running a shell")),
         Command::StoreKey => {
             return Err(ReaderError::message(

@@ -26,6 +26,7 @@ If `line-reader` is not found or `line-reader doctor` fails, follow "Get started
 | Search all chats | `line-reader search "invoice" --limit 50` |
 | Search one chat | `line-reader search "invoice" --chat "<chatId>"` |
 | See recent activity | `line-reader recent --minutes 120` |
+| Read a cached image | `line-reader image "<messageId>" [--out <path>]` |
 
 - Find the `chatId` with `chats` first. Names also work, but only if they are unique.
 - Limits are 1–500. Times need a date and a time, for example `2026-12-01T00:00:00+08:00`. A date alone is rejected.
@@ -46,6 +47,9 @@ Results are in `items`. `read` and `recent` list messages from oldest to newest.
 | `direction` | `incoming` or `outgoing` |
 | `createdTime` | Local time with UTC offset |
 | `text` | Message text, which may be empty for media |
+| `image` | Present on image messages (`contentType: 1`): `available` (`true`/`false`) and `kind` (`original`, `thumbnail`, or `null`) |
+
+**Reading images (two-step):** read the target chat first to find image `messageId`s where `image.available` is `true`, then run `line-reader image "<messageId>"` only for the specific images needed. It prefers cached full-size images (`original`) and falls back to `thumbnail` when LINE Desktop has not downloaded the full image yet (opening the image once in LINE Desktop caches it). If `--out` is omitted, a private temporary file is created (`temporary: true`); delete it once you finish reading it.
 
 If a name equals its ID, the name is not available on this Mac. Do not guess it.
 

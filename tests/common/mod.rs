@@ -49,7 +49,8 @@ impl TestDatabase {
                  );
                  CREATE TABLE _message (
                      _id TEXT, _chatId TEXT, _from TEXT, _createdTime INTEGER,
-                     _text TEXT, _contentType INTEGER, _contentPreview TEXT
+                     _text TEXT, _contentType INTEGER, _contentPreview TEXT,
+                     _contentInfo TEXT
                  );",
             )
             .expect("create synthetic LINE schema");
@@ -120,9 +121,25 @@ impl TestDatabase {
     ) {
         self.writer
             .execute(
-                "INSERT INTO _message VALUES (?1, ?2, ?3, ?4, ?5, 0, NULL)",
+                "INSERT INTO _message VALUES (?1, ?2, ?3, ?4, ?5, 0, NULL, NULL)",
                 params![id, chat_id, sender_id, created_ms, text],
             )
             .expect("insert synthetic message");
+    }
+
+    pub fn insert_image_message(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sender_id: &str,
+        created_ms: i64,
+        content_info: &str,
+    ) {
+        self.writer
+            .execute(
+                "INSERT INTO _message VALUES (?1, ?2, ?3, ?4, '', 1, NULL, ?5)",
+                params![id, chat_id, sender_id, created_ms, content_info],
+            )
+            .expect("insert synthetic image message");
     }
 }

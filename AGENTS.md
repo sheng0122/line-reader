@@ -14,6 +14,7 @@ For people and agents changing the code. To query chats, read [SKILL.md](skills/
 
 - `src/cli.rs`: commands, JSON output, shell
 - `src/reader.rs`: temporary copy, decryption, queries, name lookup
+- `src/image.rs`: on-demand cached image resolution and decryption
 - `src/config.rs`: database location, Keychain, key checks
 - `src/setup.rs`: guided key setup
 - `src/error.rs`: errors and hints
